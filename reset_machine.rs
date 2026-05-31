@@ -1,17 +1,17 @@
 use colored::*;
-use directories::{BaseDirs, UserDirs};
+use directories::BaseDirs;
 use is_elevated::is_elevated;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::Value;
-use std::collections::HashMap;
-use std::env;
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use sysinfo::{ProcessExt, System, SystemExt};
+use std::process::Command;
+use sysinfo::System;
 use uuid::Uuid;
+#[cfg(target_os = "windows")]
 use winreg::enums::*;
+#[cfg(target_os = "windows")]
 use winreg::RegKey;
 use chrono::Local;
 use rand::{thread_rng, Rng, distributions::Alphanumeric};
@@ -47,8 +47,8 @@ fn get_backup_dir_path() -> Option<PathBuf> {
 }
 
 fn get_cursor_package_path() -> Option<PathBuf> {
-    if let Some(user_dirs) = UserDirs::new() {
-        let local_app_data_dir = user_dirs.data_local_dir();
+    if let Some(base_dirs) = BaseDirs::new() {
+        let local_app_data_dir = base_dirs.data_local_dir();
         let primary_path = local_app_data_dir.join("Programs").join("cursor").join("resources").join("app").join("package.json");
         if primary_path.exists() {
             return Some(primary_path);
@@ -62,8 +62,8 @@ fn get_cursor_package_path() -> Option<PathBuf> {
 }
 
 fn get_cursor_updater_path() -> Option<PathBuf> {
-    if let Some(user_dirs) = UserDirs::new() {
-        let local_app_data_dir = user_dirs.data_local_dir();
+    if let Some(base_dirs) = BaseDirs::new() {
+        let local_app_data_dir = base_dirs.data_local_dir();
         Some(local_app_data_dir.join("cursor-updater"))
     } else {
         None
@@ -73,9 +73,9 @@ fn get_cursor_updater_path() -> Option<PathBuf> {
 
 fn press_enter_to_exit(exit_code: i32) {
     print!("Press Enter to exit...");
-    io::stdout().flush().unwrap();
+    let _ = io::stdout().flush();
     let mut buffer = String::new();
-    io::stdin().read_line(&mut buffer).unwrap();
+    let _ = io::stdin().read_line(&mut buffer);
     std::process::exit(exit_code);
 }
 
@@ -93,7 +93,9 @@ fn main() {
 
     // Display Logo
     // Using simple print for now, can be enhanced
-    Command::new("cmd").args(&["/c", "cls"]).status().unwrap(); // Clear screen on Windows
+    if cfg!(target_os = "windows") {
+        let _ = Command::new("cmd").args(&["/c", "cls"]).status();
+    }
 
     println!("{}", r#"
     ██████╗██╗   ██╗██████╗ ███████╗ ██████╗ ██████╗ 
@@ -188,7 +190,7 @@ fn main() {
     let prefix_hex = "auth0|user_".as_bytes().iter().map(|b| format!("{:02x}", b)).collect::<String>();
     let random_part = get_random_hex(32);
     let machine_id = format!("{}{}", prefix_hex, random_part);
-    let sqm_id = format!("{{}}", Uuid::new_v4().to_string().to_uppercase());
+    let sqm_id = format!("{{{}}}", Uuid::new_v4().to_string().to_uppercase());
 
     // println!("Generated MAC_MACHINE_ID: {}", mac_machine_id);
     // println!("Generated UUID_STR: {}", uuid_str);
@@ -197,9 +199,9 @@ fn main() {
     // println!("");
 
     // Update MachineGuid in registry
-    let mut machine_guid_updated = false;
+    let mut _machine_guid_updated = false;
     if cfg!(target_os = "windows") { // Only run on Windows
-        machine_guid_updated = update_machine_guid(&backup_dir_path);
+        _machine_guid_updated = update_machine_guid(&backup_dir_path);
     } else {
         println!("{} Skipping MachineGuid update (not on Windows)", "[INFO]".color(YELLOW));
     }
@@ -219,10 +221,10 @@ fn main() {
         // Display results
         println!("");
         println!("{} Configuration updated details:", "[INFO]".color(GREEN));
-        println!("{} machineId: {}", "[DEBUG]".color(BLUE), machine_id);
-        println!("{} macMachineId: {}", "[DEBUG]".color(BLUE), mac_machine_id);
-        println!("{} devDeviceId: {}", "[DEBUG]".color(BLUE), uuid_str);
-        println!("{} sqmId: {}", "[DEBUG]".color(BLUE), sqm_id);
+        println!("{} machineId: {}...{}", "[INFO]".color(BLUE), &machine_id[..8], &machine_id[machine_id.len()-4..]);
+        println!("{} macMachineId: {}...{}", "[INFO]".color(BLUE), &mac_machine_id[..8], &mac_machine_id[mac_machine_id.len()-4..]);
+        println!("{} devDeviceId: {}...{}", "[INFO]".color(BLUE), &uuid_str[..8], &uuid_str[uuid_str.len()-4..]);
+        println!("{} sqmId: {}...{}", "[INFO]".color(BLUE), &sqm_id[..8], &sqm_id[sqm_id.len()-4..]);
     } else {
         println!("{} Main operation failed to update storage file.", "[ERROR]".color(RED));
         // The PS script has an alternative method here, which is complex.
@@ -233,13 +235,9 @@ fn main() {
 
     // Display file tree structure
     println!("{} File structure:", "[INFO]".color(GREEN));
-    if let Some(user_dirs) = UserDirs::new() {
-        // %APPDATA%\Cursor\User is not directly available via UserDirs or BaseDirs in a cross-platform way for this specific structure.
-        // We'll construct it based on APPDATA which UserDirs doesn't directly give, BaseDirs::config_dir() is the closest.
-        if let Some(base_dirs) = BaseDirs::new() {
-             let app_data_dir_equivalent = base_dirs.config_dir(); // This is platform specific, e.g. %APPDATA% on Windows
-             println!("{}", app_data_dir_equivalent.join("Cursor").join("User").display().to_string().color(BLUE));
-        }
+    if let Some(base_dirs) = BaseDirs::new() {
+        let app_data_dir_equivalent = base_dirs.config_dir();
+        println!("{}", app_data_dir_equivalent.join("Cursor").join("User").display().to_string().color(BLUE));
     } else {
         println!("{} Could not determine APPDATA path for display.", "[WARNING]".color(YELLOW));
     }
@@ -294,7 +292,7 @@ fn new_standard_machine_id() -> String {
     // y is one of 8, 9, a, b
     let mut rng = thread_rng();
     let mut id = String::with_capacity(36);
-    for (i, char_template) in "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".chars().enumerate() {
+    for (_i, char_template) in "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".chars().enumerate() {
         if char_template == '-' || char_template == '4' {
             id.push(char_template);
         } else if char_template == 'x' {
@@ -350,7 +348,7 @@ fn close_cursor_process(process_name: &str) {
     if !processes_to_kill.is_empty() {
         println!("{} Found {} running", "[WARNING]".color(YELLOW), process_name);
         for p in &processes_to_kill {
-            println!("  PID: {}, Name: {}, Path: {:?}", p.pid(), p.name(), p.exe());
+            println!("  PID: {}, Name: {}, Path: {:?}", p.pid(), p.name(), p.exe().unwrap_or(Path::new("unknown")));
         }
 
         println!("{} Attempting to close {}...", "[WARNING]".color(YELLOW), process_name);
@@ -377,7 +375,7 @@ fn close_cursor_process(process_name: &str) {
             if retry_count >= MAX_RETRIES {
                 println!("{} Unable to close {} after {} attempts", "[ERROR]".color(RED), process_name, MAX_RETRIES);
                 for p in still_running {
-                     println!("  Still running - PID: {}, Name: {}, Path: {:?}", p.pid(), p.name(), p.exe());
+                     println!("  Still running - PID: {}, Name: {}, Path: {:?}", p.pid(), p.name(), p.exe().unwrap_or(Path::new("unknown")));
                 }
                 println!("{} Please close the process manually and try again", "[ERROR]".color(RED));
                 press_enter_to_exit(1);
@@ -429,10 +427,10 @@ fn update_machine_guid(backup_dir: &Path) -> bool {
 
     let backup_file_name = format!("MachineGuid_{}.reg", Local::now().format("%Y%m%d_%H%M%S"));
     let backup_file_path = backup_dir.join(&backup_file_name);
-    let backup_command_str = format!("reg.exe export \"{}\" \"{}\" /y", full_reg_key_path_for_export, backup_file_path.display());
-    
     println!("{} Attempting to backup registry key to: {:?}", "[INFO]".color(GREEN), backup_file_path);
-    match Command::new("cmd").args(&["/C", &backup_command_str]).status() {
+    match Command::new("reg.exe")
+        .args(&["export", full_reg_key_path_for_export, &backup_file_path.display().to_string(), "/y"])
+        .status() {
         Ok(status) if status.success() => {
             println!("{} Registry key backed up successfully.", "[INFO]".color(GREEN));
         }
@@ -472,9 +470,10 @@ fn update_machine_guid(backup_dir: &Path) -> bool {
             println!("{} Failed to set registry value {}: {}.", "[ERROR]".color(RED), reg_key_name, e);
             // Attempt restore if original_guid was present and backup_file_path exists
             if !original_guid.is_empty() && backup_file_path.exists() {
-                println!("{} Attempting to restore registry from backup: {:?}", "[YELLOW]".color(YELLOW), backup_file_path);
-                let restore_command_str = format!("reg.exe import \"{}\"", backup_file_path.display());
-                match Command::new("cmd").args(&["/C", &restore_command_str]).status() {
+                println!("{} Attempting to restore registry from backup: {:?}", "[WARNING]".color(YELLOW), backup_file_path);
+                match Command::new("reg.exe")
+                    .args(&["import", &backup_file_path.display().to_string()])
+                    .status() {
                     Ok(status) if status.success() => println!("{} Registry restored successfully from backup.", "[INFO]".color(GREEN)),
                     Ok(status) => println!("{} Registry restore command failed with status: {}. Manual restore may be needed from {:?}", "[ERROR]".color(RED), status, backup_file_path),
                     Err(re) => println!("{} Failed to execute registry restore command: {}. Manual restore needed from {:?}", "[ERROR]".color(RED), re, backup_file_path),
